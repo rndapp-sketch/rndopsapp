@@ -7,7 +7,7 @@ import json
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, now_datetime
+from frappe.utils import flt, getdate, now_datetime
 
 DOCTYPE = "UC Request"
 STAFF_ROLE = "staff, RnD"
@@ -48,10 +48,28 @@ PROJECT_FIELD_MAP = {
 # editable by the applicant.
 SANCTION_FIELDS = ("fund_sanction", "sanctioned_letter_no", "sanctioned_letter_date", "total_sanction_amount")
 
+# The period the UC covers (see UCRequest._validate_period)
+PERIOD_FIELDS = ("uc_period_kind", "uc_period_from", "uc_period_to")
+
 
 class UCRequest(Document):
 	def validate(self):
 		self.fill_project_details()
+		self._validate_period()
+
+	def _validate_period(self):
+		"""The period the UC covers (uc_period_kind / _from / _to). Same rules as the form."""
+		kind = self.uc_period_kind
+		if kind == "Since inception" and self.prj_start_date:
+			self.uc_period_from = self.prj_start_date
+		if kind == "Financial year" and self.uc_period_from:
+			start = getdate(self.uc_period_from)
+			if (start.month, start.day) != (4, 1) or getdate(self.uc_period_to or start) != getdate(f"{start.year + 1}-03-31"):
+				frappe.throw(_("A financial year period must run from 1 April to 31 March."))
+		if self.uc_period_from and self.uc_period_to and getdate(self.uc_period_from) > getdate(self.uc_period_to):
+			frappe.throw(_("The UC period cannot end before it starts."))
+		if self.prj_start_date and self.uc_period_to and getdate(self.uc_period_to) < getdate(self.prj_start_date):
+			frappe.throw(_("The UC period ends before the project started."))
 
 	def fill_project_details(self):
 		if not self.project_id:
@@ -269,7 +287,7 @@ def save_uc_request(doc_data):
 			doc = frappe.new_doc(DOCTYPE)
 			doc.workflow_state = "Draft"
 
-		for field in ("project_id", "pi_name", "uc_type", "uc_comment_if_any", *SANCTION_FIELDS):
+		for field in ("project_id", "pi_name", "uc_type", "uc_comment_if_any", *PERIOD_FIELDS, *SANCTION_FIELDS):
 			if field in data and data[field] is not None:
 				doc.set(field, data[field])
 		doc.total_sanction_amount = flt(doc.total_sanction_amount)
@@ -306,6 +324,8 @@ def submit_uc_request(docname):
 		}
 	if not doc.uc_type:
 		return {"status": "error", "message": "Please select the UC Type before submitting."}
+	if not (doc.uc_period_kind and doc.uc_period_from and doc.uc_period_to):
+		return {"status": "error", "message": "Please select the UC period (from and to dates) before submitting."}
 	return perform_uc_request_action(docname, "Submit")
 
 
