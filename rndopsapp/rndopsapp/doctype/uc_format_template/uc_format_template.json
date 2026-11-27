@@ -3,7 +3,7 @@
  "autoname": "UCF-.#####",
  "naming_rule": "Expression (old style)",
  "creation": "2026-11-27 10:00:00.000000",
- "modified": "2026-11-27 11:00:00.000000",
+ "modified": "2026-11-27 14:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -46,6 +46,9 @@
   "notes",
   "column_break_info",
   "used_count",
+  "field_mapping",
+  "mapped_by",
+  "mapped_on",
   "last_used_on"
  ],
  "fields": [
@@ -217,6 +220,27 @@
    "fieldname": "last_used_on",
    "fieldtype": "Datetime",
    "label": "Last Used On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "field_mapping",
+   "fieldtype": "Long Text",
+   "label": "Field Mapping",
+   "read_only": 1,
+   "hidden": 1,
+   "description": "JSON field layout saved from a UC. A format with a layout is Ready and fills on pick."
+  },
+  {
+   "fieldname": "mapped_by",
+   "fieldtype": "Link",
+   "label": "Layout Saved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mapped_on",
+   "fieldtype": "Datetime",
+   "label": "Layout Saved On",
    "read_only": 1
   }
  ],

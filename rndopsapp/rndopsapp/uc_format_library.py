@@ -51,7 +51,7 @@ LIST_FIELDS = [
 	"name", "title", "agency", "scheme", "document_type", "payment_mode", "status", "format_kind",
 	"original_file_name", "file_url", "working_file_url", "conversion_note", "file_size", "version",
 	"previous_version", "superseded_by", "source_link", "notes", "used_count", "last_used_on",
-	"modified", "owner",
+	"mapped_by", "mapped_on", "modified", "owner",
 ]
 # States in which R&D Staff chooses the documents to fill (Prepare UC)
 CHOOSE_STATES = ("Pending Staff Review",)
@@ -285,8 +285,8 @@ def set_format_status(name, status):
 	if status == "Active":
 		if doc.superseded_by:
 			frappe.throw(_("This version was replaced by {0}. Restore that one instead.").format(doc.superseded_by))
-		# Ready needs a saved mapping (Phase 2); until then a restored format is file only
-		status = "File only"
+		# Ready = the format has a saved field layout and fills on pick
+		status = "Ready" if doc.field_mapping else "File only"
 	doc.db_set("status", status)
 	return {"status": "success", "format": frappe.db.get_value(DOCTYPE, name, LIST_FIELDS, as_dict=True)}
 
@@ -351,6 +351,8 @@ def add_uc_document(docname, document_title, uc_format_template=None, file_url=N
 		row.update(
 			source="Library", uc_format_template=fmt.name, format_version=fmt.version,
 			format_kind=fmt.format_kind, source_file=fmt.working_file_url or fmt.file_url,
+			# A Ready format brings its field layout, so the document fills straight away
+			field_mapping=fmt.field_mapping or None,
 		)
 	else:
 		if source not in ("PI Upload", "Staff Upload") or not file_url:
@@ -473,3 +475,114 @@ def import_folder(path, dry_run=0):
 				frappe.db.rollback()
 				report["errors"].append(f"{rel}: {e}")
 	return report
+
+
+# ---------------------------------------------------------------- filling (M2)
+
+
+def _json_text(value, what):
+	"""Validate a JSON payload from the browser and return it as compact text."""
+	if value in (None, ""):
+		return None
+	data = json.loads(value) if isinstance(value, str) else value
+	if not isinstance(data, dict):
+		frappe.throw(_("{0} must be a JSON object.").format(what))
+	return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+
+
+@frappe.whitelist()
+def save_uc_document_fill(docname, row_name, field_mapping=None, filled_values=None, head_mapping=None, verified=0):
+	"""Save one document's field layout, values and head mapping (Prepare UC). With
+	verified=1 every field must be checked; the document is then marked Verified."""
+	doc = _uc_for_staff(docname)
+	row = next((r for r in doc.uc_documents if r.name == row_name), None)
+	if not row:
+		frappe.throw(_("Document not found on this request."))
+
+	mapping_text = _json_text(field_mapping, "field_mapping")
+	values_text = _json_text(filled_values, "filled_values")
+	heads_text = _json_text(head_mapping, "head_mapping")
+
+	if cint(verified):
+		fields = (json.loads(mapping_text) if mapping_text else {}).get("fields") or []
+		values = json.loads(values_text) if values_text else {}
+		if not fields:
+			frappe.throw(_("Add at least one field before marking the document verified."))
+		unchecked = [f.get("id") for f in fields if not (values.get(f.get("id")) or {}).get("checked")]
+		if unchecked:
+			frappe.throw(_("{0} field(s) are not checked yet.").format(len(unchecked)))
+
+	row.field_mapping = mapping_text
+	row.filled_values = values_text
+	row.head_mapping = heads_text
+	if cint(verified):
+		row.fill_status = "Verified"
+		row.verified_by = frappe.session.user
+		row.verified_on = now_datetime()
+	else:
+		# Any change after verification needs verifying again
+		row.fill_status = "In progress" if (mapping_text or values_text) else "Not started"
+		row.verified_by = None
+		row.verified_on = None
+	doc.flags.ignore_permissions = True
+	doc.save()
+	frappe.db.commit()
+	return {"status": "success", "row": row.as_dict()}
+
+
+@frappe.whitelist()
+def save_mapping_to_library(docname, row_name):
+	"""Save a document's field layout (not its values) to its library format, which then
+	becomes Ready: the next UC that picks it fills automatically."""
+	doc = _uc_for_staff(docname)
+	row = next((r for r in doc.uc_documents if r.name == row_name), None)
+	if not row or not row.uc_format_template:
+		frappe.throw(_("Only a document chosen from the library can save its layout there."))
+	mapping = json.loads(row.field_mapping or "{}")
+	if not mapping.get("fields"):
+		frappe.throw(_("Save the document with at least one field first."))
+	fmt = frappe.get_doc(DOCTYPE, row.uc_format_template)
+	if fmt.status == "Retired":
+		frappe.throw(_("{0} is retired; its layout can't be changed.").format(fmt.title))
+	layout = {k: mapping[k] for k in ("version", "fields", "groupSets") if k in mapping}
+	fmt.db_set({
+		"field_mapping": json.dumps(layout, separators=(",", ":"), ensure_ascii=False),
+		"status": "Ready",
+		"mapped_by": frappe.session.user,
+		"mapped_on": now_datetime(),
+	})
+	frappe.db.commit()
+	return {"status": "success", "format": frappe.db.get_value(DOCTYPE, fmt.name, LIST_FIELDS, as_dict=True)}
+
+
+@frappe.whitelist()
+def get_previous_head_mapping(docname, uc_format_template):
+	"""The head mapping used for the same format in this project's most recent other UC
+	Request, to pre-select the heads (design §11.2). None when there is none."""
+	_require_staff()
+	project_no = frappe.db.get_value(UC_REQUEST, docname, "project_no")
+	if not project_no or not uc_format_template:
+		return {"status": "success", "head_mapping": None}
+	rows = frappe.db.sql(
+		"""SELECT d.head_mapping FROM `tabUC Filled Document` d
+		JOIN `tabUC Request` r ON r.name = d.parent
+		WHERE d.parenttype = 'UC Request' AND r.project_no = %s AND r.name != %s
+		AND d.uc_format_template = %s AND IFNULL(d.head_mapping, '') != ''
+		ORDER BY r.modified DESC LIMIT 1""",
+		(project_no, docname, uc_format_template),
+	)
+	return {"status": "success", "head_mapping": json.loads(rows[0][0]) if rows else None}
+
+
+@frappe.whitelist()
+def set_uc_period(docname, kind, period_from=None, period_to=None):
+	"""Staff sets the UC period while preparing (requests made before the period field
+	existed have none). The UC Request controller checks the dates."""
+	doc = _uc_for_staff(docname)
+	doc.uc_period_kind = kind or None
+	doc.uc_period_from = period_from or None
+	doc.uc_period_to = period_to or None
+	doc.flags.ignore_permissions = True
+	doc.save()
+	frappe.db.commit()
+	return {"status": "success", "uc_period_kind": doc.uc_period_kind, "uc_period_from": doc.uc_period_from, "uc_period_to": doc.uc_period_to}
