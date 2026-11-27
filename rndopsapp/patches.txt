@@ -20,3 +20,4 @@ rndopsapp.patchs.rebuild_cancellation_request_workflow
 rndopsapp.patchs.backfill_cancellation_request_route
 rndopsapp.patchs.create_uc_request_workflow
 rndopsapp.patchs.create_h2h_workflow
+rndopsapp.patchs.rename_personal_to_professional_development_fund
