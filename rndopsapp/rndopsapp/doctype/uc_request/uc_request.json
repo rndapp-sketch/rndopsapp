@@ -35,6 +35,8 @@
   "uc_attachments",
   "uc_comment",
   "uc_comment_if_any",
+  "uc_documents_section",
+  "uc_documents",
   "rnd_office_section",
   "staff_prepared_uc",
   "staff_remarks",
@@ -311,6 +313,18 @@
    "no_copy": 1,
    "allow_on_submit": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "uc_documents_section",
+   "fieldtype": "Section Break",
+   "label": "Documents to Fill"
+  },
+  {
+   "fieldname": "uc_documents",
+   "fieldtype": "Table",
+   "label": "Documents to Fill",
+   "options": "UC Filled Document",
+   "description": "Chosen by R&D Staff: each format document (UC, Statement of Expenditure, ...) to be filled for this request."
   }
  ],
  "grid_page_length": 50,
