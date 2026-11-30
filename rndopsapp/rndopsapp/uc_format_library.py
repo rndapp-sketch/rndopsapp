@@ -684,3 +684,35 @@ def documents_block_forward(doc):
 	if pending:
 		return _("Verify every document before forwarding to the PI. Not verified yet: {0}").format(", ".join(pending))
 	return None
+
+
+# ---------------------------------------------------------------- viewing files
+
+
+PREVIEW_OFFICE = {"doc", "docx", "xls", "xlsx", "odt", "ods", "rtf"}
+
+
+@frappe.whitelist()
+def preview_file(file_url):
+	"""A Word / Excel file (as stored in MinIO) converted to PDF for viewing in the browser
+	without downloading. Same access rule as the file route: any logged-in user.
+	{"status": "unavailable"} when LibreOffice is not installed (the browser then shows a
+	.docx itself, or offers the download)."""
+	key = _key_from_url(file_url)
+	ext = _ext(key)
+	if ext not in PREVIEW_OFFICE:
+		frappe.throw(_("Only Word and Excel files are converted for viewing."))
+	if not _soffice():
+		return {"status": "unavailable", "message": _("LibreOffice is not installed on the server.")}
+	result = _service().get_file(key)
+	if not result.get("status"):
+		frappe.throw(_("File not found"), frappe.DoesNotExistError)
+	content = result["data"]["content"]
+	if len(content) > MAX_FILE_BYTES:
+		return {"status": "unavailable", "message": _("The file is too large to view here.")}
+	pdf, _name, note = convert_legacy(content, "preview." + ext, target="pdf")
+	if not pdf:
+		return {"status": "unavailable", "message": note}
+	import base64
+
+	return {"status": "success", "pdf": base64.b64encode(pdf).decode()}
