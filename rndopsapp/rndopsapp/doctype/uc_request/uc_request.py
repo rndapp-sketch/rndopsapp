@@ -21,6 +21,8 @@ OFFLINE_STATES = (
 )
 
 ACTION_VERIFY_PRINT = "Verify & Print"
+# Staff review -> PI: blocked until every chosen document is verified (M3)
+ACTION_FORWARD_TO_PI = "Forward to PI for Verification"
 # Printing the UC and sending it out for offline signatures
 DISPATCH_ACTIONS = ("Print & Send to Registrar", "Print & Send for CA Audit")
 ACTION_NOTIFY_COMPLETE = "Send Notification & Complete"
@@ -350,6 +352,13 @@ def perform_uc_request_action(docname, action):
 			frappe.throw(
 				_("No valid transition found for action '{0}' from state '{1}'.").format(action, current_state)
 			)
+
+		if action == ACTION_FORWARD_TO_PI:
+			from rndopsapp.rndopsapp.uc_format_library import documents_block_forward
+
+			reason = documents_block_forward(doc)
+			if reason:
+				frappe.throw(reason)
 
 		next_state = transition.next_state
 		updates = {"workflow_state": next_state}

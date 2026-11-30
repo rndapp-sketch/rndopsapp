@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-11-27 10:00:00.000000",
- "modified": "2026-11-27 14:00:00.000000",
+ "modified": "2026-11-30 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -26,6 +26,9 @@
   "fill_status",
   "verified_by",
   "verified_on",
+  "filled_file",
+  "filled_pdf",
+  "verified_copies",
   "field_mapping",
   "filled_values",
   "head_mapping"
@@ -118,6 +121,28 @@
    "read_only": 1,
    "hidden": 1,
    "description": "JSON: which group of each group set every budget head belongs to, for this UC."
+  },
+  {
+   "fieldname": "filled_file",
+   "fieldtype": "Data",
+   "label": "Filled File",
+   "read_only": 1,
+   "description": "The agency's file with the values written in (latest verified copy)."
+  },
+  {
+   "fieldname": "filled_pdf",
+   "fieldtype": "Data",
+   "label": "Filled PDF",
+   "read_only": 1,
+   "description": "PDF of the latest verified copy, printed and signed by the PI."
+  },
+  {
+   "fieldname": "verified_copies",
+   "fieldtype": "Long Text",
+   "label": "Verified Copies",
+   "read_only": 1,
+   "hidden": 1,
+   "description": "JSON list: every verified copy (number, date, verifier, files, values)."
   }
  ]
 }

@@ -149,16 +149,21 @@ def _clean_details(details):
 	return out
 
 
-def convert_legacy(content, file_name):
-	"""Convert .doc / .xls bytes to .docx / .xlsx with LibreOffice.
+def _soffice():
+	return shutil.which("soffice") or shutil.which("libreoffice")
+
+
+def convert_legacy(content, file_name, target=None):
+	"""Convert a file with LibreOffice: .doc / .xls to .docx / .xlsx, or (target="pdf")
+	anything it opens to PDF.
 
 	Returns (bytes, new file name, note). bytes is None when the file needs no conversion
 	or could not be converted (note says why)."""
 	ext = _ext(file_name)
-	target = CONVERT_TO.get(ext)
+	target = target or CONVERT_TO.get(ext)
 	if not target:
 		return None, None, None
-	soffice = shutil.which("soffice") or shutil.which("libreoffice")
+	soffice = _soffice()
 	if not soffice:
 		return None, None, _("LibreOffice is not installed on the server, so this .{0} file was not converted. "
 			"Open it in Word / Excel, save it as .{1} and replace the file.").format(ext, target)
@@ -519,6 +524,10 @@ def save_uc_document_fill(docname, row_name, field_mapping=None, filled_values=N
 		row.fill_status = "Verified"
 		row.verified_by = frappe.session.user
 		row.verified_on = now_datetime()
+		# This verification's files come next (store_uc_document_outputs); an older copy's
+		# PDF must not let the request be forwarded in the meantime
+		row.filled_pdf = None
+		row.filled_file = None
 	else:
 		# Any change after verification needs verifying again
 		row.fill_status = "In progress" if (mapping_text or values_text) else "Not started"
@@ -586,3 +595,92 @@ def set_uc_period(docname, kind, period_from=None, period_to=None):
 	doc.save()
 	frappe.db.commit()
 	return {"status": "success", "uc_period_kind": doc.uc_period_kind, "uc_period_from": doc.uc_period_from, "uc_period_to": doc.uc_period_to}
+
+
+# ---------------------------------------------------------------- outputs (M3)
+
+
+def _slug(text):
+	return re.sub(r"[^A-Za-z0-9]+", "-", text or "").strip("-")[:60] or "document"
+
+
+def _documents_folder(doc, row):
+	return f"Project_Registration/{doc.project_no or 'unknown'}/UC/{doc.name}/documents/{row.idx}-{_slug(row.document_title)}"
+
+
+@frappe.whitelist()
+def store_uc_document_outputs(docname, row_name, docx_data=None, pdf_data=None):
+	"""Store the filled agency file and its PDF for a verified document as the next
+	numbered copy (Copy 1, Copy 2, … after each Put Back and re-verification)."""
+	doc = _uc_for_staff(docname)
+	row = next((r for r in doc.uc_documents if r.name == row_name), None)
+	if not row:
+		frappe.throw(_("Document not found on this request."))
+	if row.fill_status != "Verified":
+		frappe.throw(_("Mark the document verified before creating its files."))
+	if not pdf_data:
+		frappe.throw(_("The PDF is missing."))
+
+	copies = json.loads(row.verified_copies or "[]")
+	number = len(copies) + 1
+	folder = f"{_documents_folder(doc, row)}/copy-{number}/"
+	base = _slug(row.document_title)
+	ext = _ext(row.source_file or "") or "docx"
+	entry = {
+		"copy": number,
+		"on": str(now_datetime()),
+		"by": frappe.session.user,
+		"pdf": _store(folder + base + ".pdf", _decode(pdf_data), base + ".pdf"),
+		"file": _store(folder + base + "." + ext, _decode(docx_data), base + "." + ext) if docx_data else None,
+		"values": json.loads(row.filled_values or "{}"),
+	}
+	copies.append(entry)
+	row.verified_copies = json.dumps(copies, separators=(",", ":"), ensure_ascii=False)
+	row.filled_pdf = entry["pdf"]
+	row.filled_file = entry["file"]
+	doc.flags.ignore_permissions = True
+	doc.save()
+	frappe.db.commit()
+	return {"status": "success", "row": row.as_dict(), "copy": number}
+
+
+@frappe.whitelist()
+def store_uc_combined_pdf(docname, pdf_data):
+	"""One PDF of every document of the request, in order: the "UC Prepared by R&D
+	Office" file the PI prints and signs."""
+	doc = _uc_for_staff(docname)
+	stamp = now_datetime().strftime("%Y%m%d-%H%M%S")
+	url = _store(f"Project_Registration/{doc.project_no or 'unknown'}/UC/{doc.name}/combined/UC-{doc.name}-{stamp}.pdf",
+		_decode(pdf_data), f"UC-{doc.name}.pdf")
+	doc.db_set("staff_prepared_uc", url)
+	frappe.db.commit()
+	return {"status": "success", "staff_prepared_uc": url}
+
+
+@frappe.whitelist()
+def docx_to_pdf(file_name, file_data):
+	"""PDF route A (design §13.2): LibreOffice turns the filled file into a PDF identical
+	to it. {"status": "unavailable"} when LibreOffice is off or not installed, so the
+	browser makes the PDF instead (route B)."""
+	_require_staff()
+	if (frappe.conf.get("uc_pdf_engine") or "auto") == "browser" or not _soffice():
+		return {"status": "unavailable"}
+	pdf, _name, note = convert_legacy(_decode(file_data), _safe_file_name(file_name), target="pdf")
+	if not pdf:
+		return {"status": "unavailable", "message": note}
+	import base64
+
+	return {"status": "success", "pdf": base64.b64encode(pdf).decode()}
+
+
+def documents_block_forward(doc):
+	"""Why the UC Request may not go to the PI yet, or None. Every chosen document must be
+	verified. A request with no documents is only blocked once site config
+	uc_documents_required is set, so requests already in the workflow keep moving."""
+	rows = doc.get("uc_documents") or []
+	if not rows:
+		return _("Add the documents to fill (Documents to Fill) before forwarding.") if frappe.conf.get("uc_documents_required") else None
+	pending = [r.document_title for r in rows if r.fill_status != "Verified" or not r.filled_pdf]
+	if pending:
+		return _("Verify every document before forwarding to the PI. Not verified yet: {0}").format(", ".join(pending))
+	return None
