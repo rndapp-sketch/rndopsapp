@@ -3,7 +3,7 @@
  "autoname": "UCF-.#####",
  "naming_rule": "Expression (old style)",
  "creation": "2026-11-27 10:00:00.000000",
- "modified": "2026-11-27 14:00:00.000000",
+ "modified": "2026-12-02 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -133,14 +133,14 @@
   },
   {
    "fieldname": "file_url",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "File",
    "read_only": 1,
    "description": "The agency's file as stored in MinIO."
   },
   {
    "fieldname": "working_file_url",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Working File",
    "read_only": 1,
    "description": "For a .doc / .xls format: the converted .docx / .xlsx that is filled."
