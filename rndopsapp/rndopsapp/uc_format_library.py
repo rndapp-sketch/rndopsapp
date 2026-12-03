@@ -716,3 +716,53 @@ def preview_file(file_url):
 	import base64
 
 	return {"status": "success", "pdf": base64.b64encode(pdf).decode()}
+
+
+# ---------------------------------------------------------------- setting up a format's fields in the library
+
+
+def _clean_layout(field_mapping):
+	"""The layout part of a mapping (fields + group sets), validated, as compact JSON."""
+	data = json.loads(field_mapping) if isinstance(field_mapping, str) else (field_mapping or {})
+	if not isinstance(data, dict) or not isinstance(data.get("fields"), list):
+		frappe.throw(_("The layout must have a list of fields."))
+	for f in data["fields"]:
+		if not isinstance(f, dict) or not f.get("id") or not isinstance(f.get("anchor"), dict) or not isinstance(f.get("source"), dict):
+			frappe.throw(_("The layout has a field without an id, a place or a source."))
+	layout = {"version": 1, "fields": data["fields"], "groupSets": data.get("groupSets") or []}
+	return json.dumps(layout, separators=(",", ":"), ensure_ascii=False)
+
+
+@frappe.whitelist()
+def get_format_layout(name):
+	"""A library format's file and saved field layout, for setting up its fields and for a
+	UC document that was added before the layout existed."""
+	fmt = frappe.db.get_value(
+		DOCTYPE, name,
+		["name", "title", "version", "status", "format_kind", "file_url", "working_file_url", "field_mapping", "mapped_by", "mapped_on"],
+		as_dict=True,
+	)
+	if not fmt:
+		frappe.throw(_("Format not found"), frappe.DoesNotExistError)
+	return {"status": "success", "format": fmt}
+
+
+@frappe.whitelist()
+def save_format_layout(name, field_mapping):
+	"""Save a field layout straight to a library format (Set up fields in the library):
+	where each value goes and what fills it. The format becomes Ready, so every UC that
+	picks it fills automatically. An empty layout makes it File only again."""
+	_require_staff()
+	fmt = frappe.get_doc(DOCTYPE, name)
+	if fmt.status == "Retired":
+		frappe.throw(_("{0} is retired; its layout can't be changed.").format(fmt.title))
+	layout = _clean_layout(field_mapping)
+	has_fields = bool(json.loads(layout)["fields"])
+	fmt.db_set({
+		"field_mapping": layout if has_fields else None,
+		"status": "Ready" if has_fields else "File only",
+		"mapped_by": frappe.session.user if has_fields else None,
+		"mapped_on": now_datetime() if has_fields else None,
+	})
+	frappe.db.commit()
+	return {"status": "success", "format": frappe.db.get_value(DOCTYPE, name, LIST_FIELDS, as_dict=True)}
