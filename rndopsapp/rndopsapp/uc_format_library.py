@@ -153,6 +153,24 @@ def _soffice():
 	return shutil.which("soffice") or shutil.which("libreoffice")
 
 
+# LibreOffice opens Excel / ODF workbooks without recalculating by default and shows each
+# formula's saved result. Filled UC workbooks must show their new totals in the PDF, so
+# every conversion runs with "always recalculate" (0) in its own throw-away profile.
+_RECALC_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="ODFRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+</oor:items>
+"""
+
+
+def _write_recalc_profile(profile_dir):
+	user = os.path.join(profile_dir, "user")
+	os.makedirs(user, exist_ok=True)
+	with open(os.path.join(user, "registrymodifications.xcu"), "w") as f:
+		f.write(_RECALC_PROFILE)
+
+
 def convert_legacy(content, file_name, target=None):
 	"""Convert a file with LibreOffice: .doc / .xls to .docx / .xlsx, or (target="pdf")
 	anything it opens to PDF.
@@ -169,6 +187,7 @@ def convert_legacy(content, file_name, target=None):
 			"Open it in Word / Excel, save it as .{1} and replace the file.").format(ext, target)
 	work = tempfile.mkdtemp(prefix="ucfmt_")
 	try:
+		_write_recalc_profile(os.path.join(work, "profile"))
 		src = os.path.join(work, "source." + ext)
 		with open(src, "wb") as f:
 			f.write(content)
